@@ -1,1 +1,165 @@
-<!-- Light Wars AR V0.6 placeholder; replacing with verified preview build next. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Light Wars AR — V0.6 AR Preview</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#091014;color:#fff;font-family:Arial,sans-serif}
+#stage{position:fixed;inset:0}canvas{display:block}
+#ui{position:fixed;inset:0;pointer-events:none}
+.panel{background:#101a20df;border:1px solid #75868b;border-radius:10px;padding:10px 12px;text-shadow:0 1px 2px #000;backdrop-filter:blur(6px)}
+#top{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+#status{font-size:13px;max-width:65%}
+#start,#place,#remove{pointer-events:auto;min-height:48px;border-radius:9px;border:1px solid #a6b4b7;background:#1c3038;color:white;padding:12px 14px;font-weight:bold}
+#start{background:#8a332c;border-color:#e58a72}
+#bottom{position:absolute;left:12px;right:12px;bottom:14px;display:flex;justify-content:center;gap:8px;pointer-events:auto;flex-wrap:wrap}
+#help{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88%,390px);text-align:center;line-height:1.5}
+#help h1{font-size:26px;letter-spacing:2px}
+#help p{color:#d2dddd}
+#message{position:absolute;left:50%;bottom:85px;transform:translateX(-50%);font-weight:bold;text-align:center;text-shadow:0 2px 5px #000}
+button:disabled{opacity:.45}
+@media(max-width:600px){#top{align-items:flex-start}#status{font-size:11px}#start{padding:10px;font-size:12px}#bottom button{font-size:12px}}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="ui">
+ <div id="top">
+  <div id="status" class="panel"><b>LIGHT WARS AR · V0.6</b><br><span id="state">AR preview ready. Start AR to detect surfaces.</span><br><span id="count">ZOMBIES PLACED: 0</span></div>
+  <button id="start">START AR</button>
+ </div>
+ <div id="help" class="panel">
+  <h1>LIGHT WARS AR</h1>
+  <p><b>Bring the outbreak into your room.</b></p>
+  <p>Start AR, slowly move your phone to detect a floor or other surface, then tap <b>PLACE ZOMBIE</b>.</p>
+  <p>Point at the floor to place zombies in your real space. This is the first AR placement test, not the complete room-scanning system.</p>
+ </div>
+ <div id="message"></div>
+ <div id="bottom">
+  <button id="place" disabled>PLACE ZOMBIE</button>
+  <button id="remove" disabled>RESET ZOMBIES</button>
+ </div>
+</div>
+<script>
+(() => {
+"use strict";
+const $=id=>document.getElementById(id);
+const stage=$("stage");
+if(!window.THREE){
+ $("state").textContent="3D library failed to load. Check internet and reopen in Chrome.";
+ $("start").disabled=true;return;
+}
+const THREE=window.THREE;
+let scene,camera,renderer,reticle,hitSource=null,localSpace=null,activeSession=null;
+let placed=[],arActive=false;
+const clock=new THREE.Clock();
+function say(s){$("message").textContent=s;clearTimeout(say.timer);say.timer=setTimeout(()=>$("message").textContent="",2300)}
+function setState(s){$("state").textContent=s}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x18252a);
+ camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.01,30);
+ renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+ renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+ renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType("local");
+ renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;
+ stage.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xb9d4dc,0x29332d,1.6));
+ const key=new THREE.DirectionalLight(0xffdfb2,2.1);key.position.set(2,5,3);scene.add(key);
+ const grid=new THREE.GridHelper(8,16,0x55716d,0x314541);grid.position.y=-.01;scene.add(grid);
+ const markerGeo=new THREE.RingGeometry(.09,.13,32);
+ const markerMat=new THREE.MeshBasicMaterial({color:0x8cffbd,side:THREE.DoubleSide});
+ reticle=new THREE.Mesh(markerGeo,markerMat);reticle.rotation.x=-Math.PI/2;reticle.matrixAutoUpdate=false;reticle.visible=false;scene.add(reticle);
+ renderer.setAnimationLoop(render);
+}
+function makeZombie(){
+ const g=new THREE.Group();
+ const skin=new THREE.MeshStandardMaterial({color:0x788b78,roughness:.95});
+ const shirt=new THREE.MeshStandardMaterial({color:0x344743,roughness:.9});
+ const pants=new THREE.MeshStandardMaterial({color:0x343536,roughness:.95});
+ const wound=new THREE.MeshStandardMaterial({color:0x542722});
+ function capsule(radius,length,material,x,y,z){
+  const m=new THREE.Mesh(new THREE.CapsuleGeometry(radius,length,4,8),material);m.position.set(x,y,z);m.castShadow=true;g.add(m);return m;
+ }
+ capsule(.16,.35,shirt,0,.76,0);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.14,16,12),skin);head.position.set(0,1.12,.015);head.castShadow=true;g.add(head);
+ const jaw=new THREE.Mesh(new THREE.BoxGeometry(.12,.055,.08),wound);jaw.position.set(0,1.02,-.105);g.add(jaw);
+ const eyeMat=new THREE.MeshBasicMaterial({color:0xe3d4a5});
+ for(const x of [-.05,.05]){const e=new THREE.Mesh(new THREE.SphereGeometry(.018,8,8),eyeMat);e.position.set(x,1.13,-.12);g.add(e)}
+ const limbs=[];
+ for(const side of [-1,1]){
+  const arm=new THREE.Group();arm.position.set(side*.22,.88,0);g.add(arm);
+  const a=new THREE.Mesh(new THREE.CapsuleGeometry(.055,.28,3,7),skin);a.position.y=-.16;arm.add(a);limbs.push(arm);
+  const leg=new THREE.Group();leg.position.set(side*.09,.48,0);g.add(leg);
+  const l=new THREE.Mesh(new THREE.CapsuleGeometry(.065,.3,3,7),pants);l.position.y=-.17;leg.add(l);limbs.push(leg);
+ }
+ g.userData={limbs,phase:Math.random()*5};
+ return g;
+}
+function placeZombie(matrix){
+ const z=makeZombie();z.position.setFromMatrixPosition(matrix);
+ const normal=new THREE.Vector3(0,1,0).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(matrix));
+ z.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),normal);
+ z.position.addScaledVector(normal,.02);
+ scene.add(z);placed.push(z);$("count").textContent="ZOMBIES PLACED: "+placed.length;
+ say("ZOMBIE DEPLOYED");
+}
+function updateHitTest(frame){
+ if(!frame||!hitSource||!localSpace)return;
+ const hits=frame.getHitTestResults(hitSource);
+ if(hits.length){
+  const pose=hits[0].getPose(localSpace);
+  reticle.visible=true;reticle.matrix.fromArray(pose.transform.matrix);
+  reticle.matrixWorldNeedsUpdate=true;
+ }else reticle.visible=false;
+}
+function render(time,frame){
+ const dt=Math.min(clock.getDelta(),.05);
+ if(frame)updateHitTest(frame);
+ placed.forEach(z=>{z.userData.phase+=dt*2.5;z.userData.limbs.forEach((l,i)=>{l.rotation.x=Math.sin(z.userData.phase+(i%2)*Math.PI)*.14})});
+ renderer.render(scene,camera);
+}
+async function startAR(){
+ if(!navigator.xr){setState("WebXR is not available in this browser context.");say("Try current Chrome on an ARCore-supported Android phone.");return}
+ try{
+  const supported=await navigator.xr.isSessionSupported("immersive-ar");
+  if(!supported){setState("This browser/device did not report immersive AR support.");say("AR mode is not supported here.");return}
+  const session=await navigator.xr.requestSession("immersive-ar",{
+   requiredFeatures:["hit-test"],
+   optionalFeatures:["dom-overlay"],
+   domOverlay:{root:document.body}
+  });
+  activeSession=session;arActive=true;
+  await renderer.xr.setSession(session);
+  localSpace=await session.requestReferenceSpace("local");
+  const viewer=await session.requestReferenceSpace("viewer");
+  hitSource=await session.requestHitTestSource({space:viewer});
+  session.addEventListener("select",()=>{
+   if(reticle.visible)placeZombie(reticle.matrix);
+   else say("Move the phone slowly to find a surface");
+  });
+  session.addEventListener("end",()=>{
+   arActive=false;activeSession=null;hitSource=null;localSpace=null;
+   $("start").textContent="START AR";$("place").disabled=true;$("remove").disabled=placed.length===0;
+   $("help").style.display="block";setState("AR session ended. Start again to continue placing zombies.");
+  });
+  $("start").textContent="END AR";$("place").disabled=false;$("remove").disabled=false;
+  $("help").style.display="none";
+  setState("Move your phone slowly. Aim the reticle at a floor or surface.");
+  say("SCANNING FOR SURFACES");
+ }catch(err){
+  setState("AR could not start: "+(err?.message||err));
+  say("Check camera permission and ARCore support.");
+ }
+}
+async function stopAR(){if(activeSession)await activeSession.end()}
+$("start").addEventListener("click",()=>arActive?stopAR():startAR());
+$("place").addEventListener("click",()=>{if(reticle.visible)placeZombie(reticle.matrix);else say("No surface found yet — move the phone slowly")});
+$("remove").addEventListener("click",()=>{placed.forEach(z=>scene.remove(z));placed=[];$("count").textContent="ZOMBIES PLACED: 0";say("PLACED ZOMBIES CLEARED")});
+window.addEventListener("resize",()=>{if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+init();
+})();
+</script>
+</body>
+</html>

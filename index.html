@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Light Wars AR — V1.0 Scanless Survival</title>
+<title>Light Wars AR — V1.1 Manual House Mapping</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05090c;color:#fff;font-family:Arial,sans-serif}
 #stage{position:fixed;inset:0}canvas{display:block}
@@ -23,6 +23,14 @@ button{pointer-events:auto;min-height:48px;border-radius:10px;border:1px solid #
 #message{position:absolute;left:50%;bottom:83px;transform:translateX(-50%);font-weight:bold;text-align:center;text-shadow:0 2px 5px #000;white-space:nowrap}
 button:disabled{opacity:.45}
 @media(max-width:600px){#status{font-size:11px}#start{padding:10px;font-size:12px}#bottom button{font-size:12px;padding:10px 12px}}
+
+#scanPanel{position:absolute;left:12px;right:12px;top:88px;max-height:48vh;overflow:auto;pointer-events:auto;display:none;background:#101a20ed;border:1px solid #8da1a5;border-radius:12px;padding:12px;backdrop-filter:blur(8px)}
+#scanPanel .scanrow{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}
+#scanPanel button{min-height:40px;padding:8px 10px;font-size:12px}
+#scanPanel button.active{background:#87602a;border-color:#f1c36a}
+#scanPanel .scaninfo{font-size:12px;line-height:1.45;color:#d6e2e2}
+#scanPanel input{width:100%;padding:10px;border-radius:8px;border:1px solid #71878b;background:#071116;color:white}
+#scanToggle{position:absolute;right:12px;top:70px;pointer-events:auto;display:none}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
 </head>
@@ -30,7 +38,7 @@ button:disabled{opacity:.45}
 <div id="stage"></div>
 <div id="ui">
  <div id="top">
-  <div id="status" class="panel"><b>LIGHT WARS AR · V1.0</b><br><span id="state">Scanless AR survival preview.</span><br><span id="wave">WAVE: 0</span> · <span id="remaining">HOSTILES: 0</span><br><span id="kills">KILLS: 0</span></div>
+  <div id="status" class="panel"><b>LIGHT WARS AR · V1.1</b><br><span id="state">Scanless AR survival preview.</span><br><span id="wave">WAVE: 0</span> · <span id="remaining">HOSTILES: 0</span><br><span id="kills">KILLS: 0</span></div>
   <button id="start">START AR</button>
  </div>
  <div id="help" class="panel">
@@ -40,6 +48,32 @@ button:disabled{opacity:.45}
   <p>Tap <b>FIRE</b> to shoot the zombie in the center of your view. Tap <b>SET FLOOR</b> while holding your phone at normal eye height to calibrate enemy feet. Limbs can be shot off. No room scan is required.</p>
  </div>
  <div id="crosshair"></div>
+ <button id="scanToggle">HOUSE SCAN</button>
+ <div id="scanPanel">
+  <b>MANUAL HOUSE SCAN</b>
+  <div class="scaninfo" id="scanInfo">Aim at a room corner, choose a marker, then tap PLACE MARK. Walk around the room to map it.</div>
+  <div class="scanrow">
+   <button id="floorMark" class="active">FLOOR CORNER</button>
+   <button id="ceilingMark">CEILING CORNER</button>
+   <button id="doorMark">DOOR</button>
+   <button id="windowMark">WINDOW</button>
+  </div>
+  <div class="scanrow">
+   <button id="placeMark">PLACE MARK</button>
+   <button id="undoMark">UNDO</button>
+   <button id="clearMarks">CLEAR</button>
+  </div>
+  <div class="scanrow">
+   <button id="nearDist">DIST −</button><button id="farDist">DIST +</button>
+   <span class="scaninfo" id="distLabel">Aim distance: 3.0 m</span>
+  </div>
+  <div class="scanrow"><input id="houseName" maxlength="32" placeholder="House name (e.g. Home)"></div>
+  <div class="scanrow">
+   <button id="saveHouse">SAVE HOUSE</button>
+   <button id="loadHouse">LOAD SAVED</button>
+  </div>
+  <div class="scaninfo" id="mapCount">No points marked yet.</div>
+ </div>
  <div id="message"></div>
  <div id="bottom">
   <button id="fire" disabled>FIRE</button>
@@ -55,6 +89,7 @@ if(!window.THREE){$("state").textContent="3D library failed to load. Check inter
 const THREE=window.THREE;
 let scene,camera,renderer,session=null,localSpace=null,viewerSpace=null,arActive=false;
 let zombies=[],detached=[],wave=0,kills=0,spawnQueue=0,spawnTimer=0,gameRunning=false,lastShot=0,floorY=null;
+let scanMode="floor",scanDistance=3,housePoints=[],houseMarkers=[],houseOrigin=null;
 const clock=new THREE.Clock();
 const raycaster=new THREE.Raycaster();
 const center=new THREE.Vector2(0,0);
@@ -76,6 +111,59 @@ function init(){
  const key=new THREE.DirectionalLight(0xffd7b0,2);key.position.set(2,5,3);scene.add(key);
  renderer.setAnimationLoop(render);
 }
+
+function updateScanInfo(){
+ const counts={floor:0,ceiling:0,door:0,window:0};housePoints.forEach(p=>counts[p.type]++);
+ $("mapCount").textContent=`Floor corners: ${counts.floor} · Ceiling corners: ${counts.ceiling} · Doors: ${counts.door} · Windows: ${counts.window}`;
+ $("distLabel").textContent="Aim distance: "+scanDistance.toFixed(1)+" m";
+}
+function setScanMode(mode){
+ scanMode=mode;
+ ["floor","ceiling","door","window"].forEach(t=>$(t+"Mark").classList.toggle("active",t===mode));
+ $("scanInfo").textContent=({floor:"Aim at each floor-level room corner.",ceiling:"Aim at each ceiling corner. Hold the phone upward toward the corner.",door:"Aim at the center of each doorway and place a door pin.",window:"Aim at the center of each window and place a window pin."})[mode];
+}
+function placeHouseMark(){
+ if(!arActive){say("Start AR before mapping");return}
+ const xrCamera=renderer.xr.getCamera(camera);
+ const pos=new THREE.Vector3(),dir=new THREE.Vector3();
+ xrCamera.getWorldPosition(pos);
+ xrCamera.getWorldDirection(dir);
+ const point=pos.clone().addScaledVector(dir,scanDistance);
+ if(scanMode==="floor"&&floorY!==null)point.y=floorY;
+ if(scanMode==="ceiling"&&floorY!==null)point.y=Math.max(point.y,floorY+2.35);
+ if(!houseOrigin)houseOrigin=point.clone();
+ const relative=point.clone().sub(houseOrigin);
+ const entry={type:scanMode,x:relative.x,y:relative.y,z:relative.z};
+ housePoints.push(entry);
+ const colors={floor:0x45e0a0,ceiling:0x48aaff,door:0xffb347,window:0xd78cff};
+ const marker=new THREE.Mesh(new THREE.SphereGeometry(.075,12,10),new THREE.MeshBasicMaterial({color:colors[scanMode]}));
+ marker.position.copy(point);scene.add(marker);houseMarkers.push(marker);
+ updateScanInfo();say(scanMode.toUpperCase()+" MARKED");
+}
+function clearHouseMarkers(){
+ houseMarkers.forEach(m=>scene.remove(m));houseMarkers=[];housePoints=[];houseOrigin=null;updateScanInfo();
+}
+function saveHouse(){
+ if(!housePoints.length){say("Mark some points first");return}
+ const name=$("houseName").value.trim()||"My House";
+ const data={version:1,name,points:housePoints,origin:{x:houseOrigin.x,y:houseOrigin.y,z:houseOrigin.z},savedAt:new Date().toISOString()};
+ try{localStorage.setItem("lightWarsHouseMap",JSON.stringify(data));say("HOUSE SAVED: "+name)}
+ catch(e){say("Could not save house on this browser")}
+}
+function loadHouse(){
+ let data;try{data=JSON.parse(localStorage.getItem("lightWarsHouseMap")||"null")}catch(e){}
+ if(!data||!Array.isArray(data.points)){say("No saved house found");return}
+ clearHouseMarkers();$("houseName").value=data.name||"My House";
+ houseOrigin=new THREE.Vector3(data.origin?.x||0,data.origin?.y||0,data.origin?.z||0);
+ housePoints=data.points;
+ const colors={floor:0x45e0a0,ceiling:0x48aaff,door:0xffb347,window:0xd78cff};
+ housePoints.forEach(p=>{
+  const marker=new THREE.Mesh(new THREE.SphereGeometry(.075,12,10),new THREE.MeshBasicMaterial({color:colors[p.type]||0xffffff}));
+  marker.position.set(houseOrigin.x+p.x,houseOrigin.y+p.y,houseOrigin.z+p.z);scene.add(marker);houseMarkers.push(marker);
+ });
+ updateScanInfo();say("LOADED "+(data.name||"HOUSE")+" · align may be needed");
+}
+
 function makeZombie(){
  const root=new THREE.Group();
  const skin=new THREE.MeshStandardMaterial({color:0x879887,roughness:.96});
@@ -200,13 +288,13 @@ async function startAR(){
   localSpace=await session.requestReferenceSpace("local");
   viewerSpace=await session.requestReferenceSpace("viewer");
   arActive=true;$("start").textContent="END AR";$("fire").disabled=false;$("floor").disabled=false;$("next").disabled=false;
-  $("help").style.display="none";$("crosshair").style.display="block";
+  $("help").style.display="none";$("crosshair").style.display="block";$("scanToggle").style.display="block";
   $("state").textContent="SCANLESS AR ACTIVE · tap SET FLOOR once, then start a wave";
   say("BATTLEFIELD LIVE — NO SCAN REQUIRED");
   session.addEventListener("end",()=>{
    arActive=false;session=null;localSpace=null;viewerSpace=null;gameRunning=false;spawnQueue=0;
    zombies.forEach(z=>scene.remove(z));zombies=[];$("start").textContent="START AR";$("fire").disabled=true;$("floor").disabled=true;$("next").disabled=true;
-   $("help").style.display="block";$("crosshair").style.display="none";$("state").textContent="AR session ended.";stats();
+   $("help").style.display="block";$("crosshair").style.display="none";$("scanToggle").style.display="none";$("scanPanel").style.display="none";$("state").textContent="AR session ended.";stats();
   });
  }catch(e){$("state").textContent="AR could not start: "+(e&&e.message?e.message:e);say("Check camera permission and ARCore support")}
 }
@@ -215,6 +303,19 @@ $("start").addEventListener("click",()=>arActive?stopAR():startAR());
 $("fire").addEventListener("click",shoot);
 $("floor").addEventListener("click",calibrateFloor);
 $("next").addEventListener("click",startWave);
+$("scanToggle").addEventListener("click",()=>{$("scanPanel").style.display=$("scanPanel").style.display==="block"?"none":"block"});
+$("floorMark").addEventListener("click",()=>setScanMode("floor"));
+$("ceilingMark").addEventListener("click",()=>setScanMode("ceiling"));
+$("doorMark").addEventListener("click",()=>setScanMode("door"));
+$("windowMark").addEventListener("click",()=>setScanMode("window"));
+$("placeMark").addEventListener("click",placeHouseMark);
+$("undoMark").addEventListener("click",()=>{const p=housePoints.pop();const m=houseMarkers.pop();if(m)scene.remove(m);if(!housePoints.length)houseOrigin=null;updateScanInfo()});
+$("clearMarks").addEventListener("click",clearHouseMarkers);
+$("nearDist").addEventListener("click",()=>{scanDistance=Math.max(.5,scanDistance-.25);updateScanInfo()});
+$("farDist").addEventListener("click",()=>{scanDistance=Math.min(8,scanDistance+.25);updateScanInfo()});
+$("saveHouse").addEventListener("click",saveHouse);
+$("loadHouse").addEventListener("click",loadHouse);
+updateScanInfo();
 window.addEventListener("resize",()=>{if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 init();stats();
 })();

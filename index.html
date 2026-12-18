@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Light Wars AR — V0.9 Scanless Waves</title>
+<title>Light Wars AR — V1.0 Scanless Survival</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05090c;color:#fff;font-family:Arial,sans-serif}
 #stage{position:fixed;inset:0}canvas{display:block}
@@ -30,19 +30,20 @@ button:disabled{opacity:.45}
 <div id="stage"></div>
 <div id="ui">
  <div id="top">
-  <div id="status" class="panel"><b>LIGHT WARS AR · V0.9</b><br><span id="state">Scanless AR survival preview.</span><br><span id="wave">WAVE: 0</span> · <span id="remaining">HOSTILES: 0</span><br><span id="kills">KILLS: 0</span></div>
+  <div id="status" class="panel"><b>LIGHT WARS AR · V1.0</b><br><span id="state">Scanless AR survival preview.</span><br><span id="wave">WAVE: 0</span> · <span id="remaining">HOSTILES: 0</span><br><span id="kills">KILLS: 0</span></div>
   <button id="start">START AR</button>
  </div>
  <div id="help" class="panel">
   <h1>LIGHT WARS AR</h1>
   <p><b>NO ROOM SCAN. NO SETUP.</b></p>
   <p>Start AR and the camera view becomes your battlefield. Zombies spawn automatically in waves and move toward you.</p>
-  <p>Tap <b>FIRE</b> to shoot the zombie in the center of your view. This is an early scanless prototype: enemy distance and floor height are approximated, not mapped to your room.</p>
+  <p>Tap <b>FIRE</b> to shoot the zombie in the center of your view. Tap <b>SET FLOOR</b> while holding your phone at normal eye height to calibrate enemy feet. Limbs can be shot off. No room scan is required.</p>
  </div>
  <div id="crosshair"></div>
  <div id="message"></div>
  <div id="bottom">
   <button id="fire" disabled>FIRE</button>
+  <button id="floor" disabled>SET FLOOR</button>
   <button id="next" disabled>START WAVE</button>
  </div>
 </div>
@@ -53,7 +54,7 @@ const $=id=>document.getElementById(id);
 if(!window.THREE){$("state").textContent="3D library failed to load. Check internet and reopen in Chrome.";$("start").disabled=true;return}
 const THREE=window.THREE;
 let scene,camera,renderer,session=null,localSpace=null,viewerSpace=null,arActive=false;
-let zombies=[],wave=0,kills=0,spawnQueue=0,spawnTimer=0,gameRunning=false,lastShot=0;
+let zombies=[],detached=[],wave=0,kills=0,spawnQueue=0,spawnTimer=0,gameRunning=false,lastShot=0,floorY=null;
 const clock=new THREE.Clock();
 const raycaster=new THREE.Raycaster();
 const center=new THREE.Vector2(0,0);
@@ -76,26 +77,57 @@ function init(){
  renderer.setAnimationLoop(render);
 }
 function makeZombie(){
- const g=new THREE.Group();
+ const root=new THREE.Group();
  const skin=new THREE.MeshStandardMaterial({color:0x879887,roughness:.96});
  const shirt=new THREE.MeshStandardMaterial({color:0x354b45,roughness:.92});
  const pants=new THREE.MeshStandardMaterial({color:0x303234,roughness:.95});
  const dark=new THREE.MeshStandardMaterial({color:0x512723});
- function capsule(r,l,mat,x,y,z){const m=new THREE.Mesh(new THREE.CapsuleGeometry(r,l,4,8),mat);m.position.set(x,y,z);g.add(m);return m}
- capsule(.17,.38,shirt,0,.78,0);
- const head=new THREE.Mesh(new THREE.SphereGeometry(.145,16,12),skin);head.position.set(0,1.14,0);g.add(head);
- const jaw=new THREE.Mesh(new THREE.BoxGeometry(.13,.06,.09),dark);jaw.position.set(0,1.04,-.105);g.add(jaw);
  const eyeMat=new THREE.MeshBasicMaterial({color:0xf0d99a});
- for(const x of [-.052,.052]){const e=new THREE.Mesh(new THREE.SphereGeometry(.019,8,8),eyeMat);e.position.set(x,1.15,-.128);g.add(e)}
+ function part(parent,geometry,material,position,name){
+  const mesh=new THREE.Mesh(geometry,material);mesh.position.set(...position);mesh.userData.part=name;parent.add(mesh);return mesh;
+ }
+ const torso=part(root,new THREE.CapsuleGeometry(.17,.38,4,8),shirt,[0,.83,0],"torso");
+ const head=part(root,new THREE.SphereGeometry(.145,16,12),skin,[0,1.25,0],"head");
+ part(root,new THREE.BoxGeometry(.13,.06,.09),dark,[0,1.15,-.105],"head");
+ for(const x of [-.052,.052])part(root,new THREE.SphereGeometry(.019,8,8),eyeMat,[x,1.26,-.128],"head");
  const limbs=[];
  for(const side of [-1,1]){
-  const arm=new THREE.Group();arm.position.set(side*.23,.9,0);g.add(arm);
-  const a=new THREE.Mesh(new THREE.CapsuleGeometry(.058,.3,3,7),skin);a.position.y=-.16;arm.add(a);limbs.push(arm);
-  const leg=new THREE.Group();leg.position.set(side*.1,.48,0);g.add(leg);
-  const l=new THREE.Mesh(new THREE.CapsuleGeometry(.068,.31,3,7),pants);l.position.y=-.17;leg.add(l);limbs.push(leg);
+  const arm=new THREE.Group();arm.position.set(side*.23,.96,0);root.add(arm);
+  part(arm,new THREE.CapsuleGeometry(.058,.3,3,7),skin,[0,-.16,0],"arm");
+  const hand=part(arm,new THREE.SphereGeometry(.065,10,8),skin,[0,-.36,-.015],"arm");
+  arm.userData.part="arm";limbs.push(arm);
+  const leg=new THREE.Group();leg.position.set(side*.1,.52,0);root.add(leg);
+  part(leg,new THREE.CapsuleGeometry(.068,.31,3,7),pants,[0,-.17,0],"leg");
+  part(leg,new THREE.BoxGeometry(.13,.09,.22),dark,[0,-.37,-.055],"leg");
+  leg.userData.part="leg";limbs.push(leg);
  }
- g.userData={isZombie:true,limbs,phase:Math.random()*6,hp:2,speed:.18+Math.random()*.07};
- return g;
+ root.userData={isZombie:true,limbs,phase:Math.random()*6,hp:3,speed:.2+Math.random()*.055,removed:new Set(),attack:0};
+ root.traverse(o=>{if(o.isMesh)o.userData.owner=root});
+ return root;
+}
+function detachPart(root,partName,hitObject){
+ if(partName==="torso"||partName==="head"){
+  root.userData.hp--;
+  if(root.userData.hp<=0)killZombie(root);
+  else say(partName.toUpperCase()+" HIT");
+  return;
+ }
+ const limb=root.userData.limbs.find(l=>l.userData.part===partName&&l.parent===root);
+ if(!limb){root.userData.hp--;if(root.userData.hp<=0)killZombie(root);return}
+ root.updateMatrixWorld(true);
+ const world=new THREE.Vector3();limb.getWorldPosition(world);
+ root.remove(limb);scene.add(limb);limb.position.copy(world);
+ limb.quaternion.copy(root.quaternion);
+ limb.userData.detached=true;limb.userData.vx=(Math.random()-.5)*1.5;limb.userData.vy=1.2+Math.random();limb.userData.vz=(Math.random()-.5)*1.5;
+ detached.push(limb);root.userData.removed.add(partName);
+ root.userData.speed*=.82;
+ say(partName.toUpperCase()+" DISMEMBERED");
+}
+function killZombie(root){
+ scene.remove(root);zombies=zombies.filter(z=>z!==root);kills++;
+ say("ZOMBIE DOWN");
+ if(zombies.length===0&&spawnQueue===0){gameRunning=false;say("WAVE "+wave+" CLEARED")}
+ stats();
 }
 function spawnZombie(){
  if(!session||!localSpace)return;
@@ -108,7 +140,7 @@ function spawnZombie(){
  const dir=forward.clone().multiplyScalar(Math.cos(angle)).add(right.clone().multiplyScalar(Math.sin(angle))).normalize();
  const z=makeZombie();
  z.position.copy(worldPos).addScaledVector(dir,distance);
- z.position.y=worldPos.y-1.35;
+ if(floorY===null)floorY=worldPos.y-1.6;\n z.position.y=floorY;
  z.lookAt(worldPos.x, z.position.y+.85, worldPos.z);
  scene.add(z);zombies.push(z);stats();
 }
@@ -120,21 +152,25 @@ function startWave(){
 }
 function shoot(){
  if(!arActive||!zombies.length)return;
- const now=performance.now();if(now-lastShot<280)return;lastShot=now;
+ const now=performance.now();if(now-lastShot<260)return;lastShot=now;
  const xrCamera=renderer.xr.getCamera(camera);
  raycaster.setFromCamera(center,xrCamera);
  const hits=raycaster.intersectObjects(zombies,true);
  if(!hits.length){say("MISS");return}
- let target=hits[0].object;
- while(target&&!target.userData.isZombie)target=target.parent;
- if(!target)return;
- target.userData.hp--;
- say(target.userData.hp<=0?"ZOMBIE DOWN":"HIT");
- if(target.userData.hp<=0){
-  scene.remove(target);zombies=zombies.filter(z=>z!==target);kills++;
-  if(zombies.length===0&&spawnQueue===0){gameRunning=false;say("WAVE "+wave+" CLEARED")}
- }
+ const hit=hits[0].object;
+ const root=hit.userData.owner;
+ if(!root||!root.userData.isZombie)return;
+ detachPart(root,hit.userData.part||"torso",hit);
  stats();
+}
+function calibrateFloor(){
+ if(!arActive)return;
+ const xrCamera=renderer.xr.getCamera(camera);
+ const p=new THREE.Vector3();xrCamera.getWorldPosition(p);
+ floorY=p.y-1.6;
+ zombies.forEach(z=>z.position.y=floorY);
+ $("state").textContent="FLOOR CALIBRATED · spawn height adjusted";
+ say("FLOOR HEIGHT SET");
 }
 function render(time,frame){
  const dt=Math.min(clock.getDelta(),.05);
@@ -148,7 +184,7 @@ function render(time,frame){
    z.userData.phase+=dt*5;
    z.userData.limbs.forEach((l,i)=>{l.rotation.x=Math.sin(z.userData.phase+(i%2)*Math.PI)*.24});
   });
-  if(gameRunning&&spawnQueue===0&&zombies.length===0){gameRunning=false;stats()}
+  detached.forEach((part,i)=>{part.userData.vy-=3.5*dt;part.position.x+=part.userData.vx*dt;part.position.y+=part.userData.vy*dt;part.position.z+=part.userData.vz*dt;part.rotation.x+=dt*3;part.rotation.z+=dt*2;if(part.position.y<floorY+.08){part.position.y=floorY+.08;part.userData.vy*=-.22;part.userData.vx*=.65;part.userData.vz*=.65}});\n  if(gameRunning&&spawnQueue===0&&zombies.length===0){gameRunning=false;stats()}
  }
  renderer.render(scene,camera);
 }
@@ -161,20 +197,20 @@ async function startAR(){
   await renderer.xr.setSession(session);
   localSpace=await session.requestReferenceSpace("local");
   viewerSpace=await session.requestReferenceSpace("viewer");
-  arActive=true;$("start").textContent="END AR";$("fire").disabled=false;$("next").disabled=false;
+  arActive=true;$("start").textContent="END AR";$("fire").disabled=false;$("floor").disabled=false;$("next").disabled=false;
   $("help").style.display="none";$("crosshair").style.display="block";
-  $("state").textContent="SCANLESS AR ACTIVE · waves spawn automatically on command";
+  $("state").textContent="SCANLESS AR ACTIVE · tap SET FLOOR once, then start a wave";
   say("BATTLEFIELD LIVE — NO SCAN REQUIRED");
   session.addEventListener("end",()=>{
    arActive=false;session=null;localSpace=null;viewerSpace=null;gameRunning=false;spawnQueue=0;
-   zombies.forEach(z=>scene.remove(z));zombies=[];$("start").textContent="START AR";$("fire").disabled=true;$("next").disabled=true;
+   zombies.forEach(z=>scene.remove(z));zombies=[];$("start").textContent="START AR";$("fire").disabled=true;$("floor").disabled=true;$("next").disabled=true;
    $("help").style.display="block";$("crosshair").style.display="none";$("state").textContent="AR session ended.";stats();
   });
  }catch(e){$("state").textContent="AR could not start: "+(e&&e.message?e.message:e);say("Check camera permission and ARCore support")}
 }
 async function stopAR(){if(session)await session.end()}
 $("start").addEventListener("click",()=>arActive?stopAR():startAR());
-$("fire").addEventListener("click",shoot);
+$("fire").addEventListener("click",shoot);\n$("floor").addEventListener("click",calibrateFloor);
 $("next").addEventListener("click",startWave);
 window.addEventListener("resize",()=>{if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 init();stats();

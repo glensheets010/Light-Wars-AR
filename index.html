@@ -27,14 +27,14 @@ button:disabled{opacity:.45}
 <div id="stage"></div>
 <div id="ui">
  <div id="top">
-  <div id="status" class="panel"><b>LIGHT WARS AR · V0.6</b><br><span id="state">AR preview ready. Start AR to detect surfaces.</span><br><span id="count">ZOMBIES PLACED: 0</span></div>
+  <div id="status" class="panel"><b>LIGHT WARS AR · V0.6</b><br><span id="state">AR preview ready. Start AR to detect surfaces.</span><br><span id="count">ZOMBIES PLACED: 0</span><br><span id="scan">ROOM SCAN: waiting for AR</span></div>
   <button id="start">START AR</button>
  </div>
  <div id="help" class="panel">
   <h1>LIGHT WARS AR</h1>
   <p><b>Bring the outbreak into your room.</b></p>
   <p>Start AR, slowly move your phone to detect a floor or other surface, then tap <b>PLACE ZOMBIE</b>.</p>
-  <p>Point at the floor to place zombies in your real space. This is the first AR placement test, not the complete room-scanning system.</p>
+  <p>Sweep your phone slowly across the floor and walls. If this browser exposes plane detection, detected surfaces will glow. This is an experimental surface scan, not a full 3D room mesh.</p>
  </div>
  <div id="message"></div>
  <div id="bottom">
@@ -54,6 +54,7 @@ if(!window.THREE){
 const THREE=window.THREE;
 let scene,camera,renderer,reticle,hitSource=null,localSpace=null,activeSession=null;
 let placed=[],arActive=false;
+const trackedPlanes=new Map();
 const clock=new THREE.Clock();
 function say(s){$("message").textContent=s;clearTimeout(say.timer);say.timer=setTimeout(()=>$("message").textContent="",2300)}
 function setState(s){$("state").textContent=s}
@@ -105,6 +106,44 @@ function placeZombie(matrix){
  scene.add(z);placed.push(z);$("count").textContent="ZOMBIES PLACED: "+placed.length;
  say("ZOMBIE DEPLOYED");
 }
+function updatePlaneScan(frame){
+ if(!frame||!localSpace)return;
+ const detected=frame.detectedPlanes;
+ if(!detected){$("scan").textContent="ROOM SCAN: plane detection unavailable";return}
+ for(const [plane,entry] of trackedPlanes){
+  if(!detected.has(plane)){scene.remove(entry.group);trackedPlanes.delete(plane)}
+ }
+ let floors=0,walls=0;
+ detected.forEach(plane=>{
+  const pose=frame.getPose(plane.planeSpace,localSpace);
+  if(!pose)return;
+  if(plane.orientation==="horizontal")floors++;
+  else if(plane.orientation==="vertical")walls++;
+  let entry=trackedPlanes.get(plane);
+  if(!entry){
+   const color=plane.orientation==="vertical"?0x4bc7ff:0x7dff9b;
+   const group=new THREE.Group();
+   const fill=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.13,side:THREE.DoubleSide,depthWrite:false}));
+   const outline=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color}));
+   group.add(fill,outline);scene.add(group);
+   entry={group,fill,outline,lastChanged:-1};trackedPlanes.set(plane,entry);
+  }
+  if(entry.lastChanged!==plane.lastChangedTime){
+   const verts=[];plane.polygon.forEach(p=>verts.push(p.x,p.y,p.z));
+   const geom=new THREE.BufferGeometry();
+   geom.setAttribute("position",new THREE.Float32BufferAttribute(verts,3));
+   const indices=[];for(let i=2;i<plane.polygon.length;i++)indices.push(0,i-1,i);
+   geom.setIndex(indices);geom.computeVertexNormals();
+   entry.fill.geometry.dispose();entry.fill.geometry=geom;
+   const lineGeom=new THREE.BufferGeometry();
+   lineGeom.setAttribute("position",new THREE.Float32BufferAttribute(verts,3));
+   entry.outline.geometry.dispose();entry.outline.geometry=lineGeom;
+   entry.lastChanged=plane.lastChangedTime;
+  }
+  entry.group.matrixAutoUpdate=false;entry.group.matrix.fromArray(pose.transform.matrix);entry.group.matrixWorldNeedsUpdate=true;
+ });
+ $("scan").textContent="ROOM SCAN: "+floors+" horizontal · "+walls+" vertical · "+detected.size+" total";
+}
 function updateHitTest(frame){
  if(!frame||!hitSource||!localSpace)return;
  const hits=frame.getHitTestResults(hitSource);
@@ -116,7 +155,7 @@ function updateHitTest(frame){
 }
 function render(time,frame){
  const dt=Math.min(clock.getDelta(),.05);
- if(frame)updateHitTest(frame);
+ if(frame){updateHitTest(frame);updatePlaneScan(frame)}
  placed.forEach(z=>{z.userData.phase+=dt*2.5;z.userData.limbs.forEach((l,i)=>{l.rotation.x=Math.sin(z.userData.phase+(i%2)*Math.PI)*.14})});
  renderer.render(scene,camera);
 }
@@ -127,7 +166,7 @@ async function startAR(){
   if(!supported){setState("This browser/device did not report immersive AR support.");say("AR mode is not supported here.");return}
   const session=await navigator.xr.requestSession("immersive-ar",{
    requiredFeatures:["hit-test"],
-   optionalFeatures:["dom-overlay"],
+   optionalFeatures:["dom-overlay","plane-detection"],
    domOverlay:{root:document.body}
   });
   activeSession=session;arActive=true;
@@ -140,14 +179,15 @@ async function startAR(){
    else say("Move the phone slowly to find a surface");
   });
   session.addEventListener("end",()=>{
-   arActive=false;activeSession=null;hitSource=null;localSpace=null;
+   arActive=false;activeSession=null;hitSource=null;localSpace=null;trackedPlanes.forEach(e=>scene.remove(e.group));trackedPlanes.clear();
    $("start").textContent="START AR";$("place").disabled=true;$("remove").disabled=placed.length===0;
-   $("help").style.display="block";setState("AR session ended. Start again to continue placing zombies.");
+   $("help").style.display="block";setState("AR session ended. Start again to continue scanning.");$("scan").textContent="ROOM SCAN: session ended";
   });
   $("start").textContent="END AR";$("place").disabled=false;$("remove").disabled=false;
   $("help").style.display="none";
-  setState("Move your phone slowly. Aim the reticle at a floor or surface.");
-  say("SCANNING FOR SURFACES");
+  setState("Slowly sweep across floors and walls. Surface outlines appear when plane detection is supported.");
+  $("scan").textContent="ROOM SCAN: looking for planes…";
+  say("ROOM SCAN STARTED — MOVE SLOWLY");
  }catch(err){
   setState("AR could not start: "+(err?.message||err));
   say("Check camera permission and ARCore support.");

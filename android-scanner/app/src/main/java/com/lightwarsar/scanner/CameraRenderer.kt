@@ -3,6 +3,7 @@ package com.lightwarsar.scanner
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import org.json.JSONArray
 import com.google.ar.core.Config
 import com.google.ar.core.Frame
 import com.google.ar.core.Session

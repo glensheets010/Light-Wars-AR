@@ -1,0 +1,41 @@
+name: Build Light Wars AR 2.0 Android test APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android-scanner/**'
+      - '.github/workflows/build-android-scanner.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses >/dev/null
+      - name: Build debug APK
+        working-directory: android-scanner
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Upload test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Light-Wars-AR-2.0-debug
+          path: android-scanner/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -128,7 +128,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleCapture() {
         capturing=!capturing
-        renderer.clearCapture()
+        if(capturing) renderer.clearCapture()
         renderer.setCapturing(capturing)
         scanButton.text=if(capturing) "STOP ROOM SCAN" else "START ROOM SCAN"
         if(!capturing) saveButton.isEnabled=points>0

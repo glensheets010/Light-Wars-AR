@@ -26,7 +26,11 @@ class CameraRenderer(
     private var pointCount = 0
     private var planeCount = 0
     private var depthSupported = false
+    fun setDepthAvailable(value: Boolean) { depthSupported = value }
+    fun exportPoints(): JSONArray = synchronized(samples) { JSONArray().also { out -> samples.forEach { p -> out.put(JSONArray().put(p[0].toDouble()).put(p[1].toDouble()).put(p[2].toDouble())) } } }
     private var lastUiFrame = 0
+    private var surfaceWidth = 1
+    private var surfaceHeight = 1
     private val capture = AtomicBoolean(false)
     private val reset = AtomicBoolean(false)
     private val samples = mutableListOf<FloatArray>()
@@ -51,6 +55,7 @@ class CameraRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        surfaceWidth=width; surfaceHeight=height
         GLES20.glViewport(0,0,width,height)
     }
 
@@ -58,6 +63,7 @@ class CameraRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val session = sessionProvider() ?: return
         try {
+            session.setDisplayGeometry(android.view.Surface.ROTATION_0,surfaceWidth,surfaceHeight)
             val frame = session.update()
             if (reset.getAndSet(false)) { synchronized(samples) { samples.clear() }; pointCount = 0 }
             drawCamera(frame)

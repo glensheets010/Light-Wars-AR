@@ -1,8 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
-    <application android:theme="@style/AppTheme" android:label="Light Wars AR Scanner" android:allowBackup="false">
-        <activity android:name=".MainActivity" android:screenOrientation="fullSensor" android:exported="true">
+    <application
+        android:theme="@style/AppTheme"
+        android:label="Light Wars AR Scanner"
+        android:allowBackup="false">
+        <meta-data android:name="com.google.ar.core" android:value="required" />
+        <activity
+            android:name=".MainActivity"
+            android:screenOrientation="fullSensor"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

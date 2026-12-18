@@ -140,7 +140,8 @@ function spawnZombie(){
  const dir=forward.clone().multiplyScalar(Math.cos(angle)).add(right.clone().multiplyScalar(Math.sin(angle))).normalize();
  const z=makeZombie();
  z.position.copy(worldPos).addScaledVector(dir,distance);
- if(floorY===null)floorY=worldPos.y-1.6;\n z.position.y=floorY;
+ if(floorY===null)floorY=worldPos.y-1.6;
+ z.position.y=floorY;
  z.lookAt(worldPos.x, z.position.y+.85, worldPos.z);
  scene.add(z);zombies.push(z);stats();
 }
@@ -184,7 +185,8 @@ function render(time,frame){
    z.userData.phase+=dt*5;
    z.userData.limbs.forEach((l,i)=>{l.rotation.x=Math.sin(z.userData.phase+(i%2)*Math.PI)*.24});
   });
-  detached.forEach((part,i)=>{part.userData.vy-=3.5*dt;part.position.x+=part.userData.vx*dt;part.position.y+=part.userData.vy*dt;part.position.z+=part.userData.vz*dt;part.rotation.x+=dt*3;part.rotation.z+=dt*2;if(part.position.y<floorY+.08){part.position.y=floorY+.08;part.userData.vy*=-.22;part.userData.vx*=.65;part.userData.vz*=.65}});\n  if(gameRunning&&spawnQueue===0&&zombies.length===0){gameRunning=false;stats()}
+  detached.forEach((part,i)=>{part.userData.vy-=3.5*dt;part.position.x+=part.userData.vx*dt;part.position.y+=part.userData.vy*dt;part.position.z+=part.userData.vz*dt;part.rotation.x+=dt*3;part.rotation.z+=dt*2;if(part.position.y<floorY+.08){part.position.y=floorY+.08;part.userData.vy*=-.22;part.userData.vx*=.65;part.userData.vz*=.65}});
+  if(gameRunning&&spawnQueue===0&&zombies.length===0){gameRunning=false;stats()}
  }
  renderer.render(scene,camera);
 }
@@ -210,7 +212,8 @@ async function startAR(){
 }
 async function stopAR(){if(session)await session.end()}
 $("start").addEventListener("click",()=>arActive?stopAR():startAR());
-$("fire").addEventListener("click",shoot);\n$("floor").addEventListener("click",calibrateFloor);
+$("fire").addEventListener("click",shoot);
+$("floor").addEventListener("click",calibrateFloor);
 $("next").addEventListener("click",startWave);
 window.addEventListener("resize",()=>{if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 init();stats();

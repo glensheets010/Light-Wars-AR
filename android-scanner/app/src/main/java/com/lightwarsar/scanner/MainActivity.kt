@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scanButton: Button
     private lateinit var saveButton: Button
     private var depthAvailable = false
+    private var installRequested = false
     private var capturing = false
     private var frames = 0
     private var planes = 0
@@ -89,11 +90,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun initializeAr() {
         try {
-            val availability = ArCoreApk.getInstance().checkAvailability(this)
-            if (!availability.isSupported) {
-                detail.text = "ARCore is not supported or not installed on this device."
-                return
+            // ARCore availability can initially be UNKNOWN_CHECKING. requestInstall()
+            // is the required install/update handshake and must be retried on resume.
+            when (ArCoreApk.getInstance().requestInstall(this, !installRequested)) {
+                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> {
+                    installRequested = true
+                    status.text = "ARCORE INSTALLING"
+                    detail.text = "Google Play Services for AR is being installed or updated. Return here when it finishes."
+                    return
+                }
+                ArCoreApk.InstallStatus.INSTALLED -> installRequested = true
             }
+
             val ar = Session(this)
             depthAvailable = ar.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
             val config = Config(ar).apply {
@@ -106,7 +114,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     frames=f; planes=p; points=n
                     detail.text=String.format(Locale.US,
-                        "%s  •  %s\nTracked frames: %d    Surfaces: %d\n3D scan points: %d\n\nMove slowly. Sweep each wall, corners, floor and ceiling. Suggested openings are a later step.",
+                        "%s  •  %s\\nTracked frames: %d    Surfaces: %d\\n3D scan points: %d\\n\\nMove slowly. Sweep each wall, corners, floor and ceiling. Suggested openings are a later step.",
                         if(d) "DEPTH ACTIVE" else "PLANE TRACKING ONLY",
                         if(capturing) "CAPTURING" else "READY",frames,planes,points)
                     saveButton.isEnabled=points>0
@@ -121,60 +129,8 @@ class MainActivity : AppCompatActivity() {
             status.text="CAMERA TRACKING READY"
             detail.text=if(depthAvailable) "ARCore depth is supported. Tap START ROOM SCAN and slowly walk around the room." else "Depth API unavailable. Plane tracking is active; depth point cloud will not be available."
         } catch(e: Exception) {
-            status.text="SCANNER SETUP FAILED"
-            detail.text=e.localizedMessage ?: "Could not initialize ARCore."
+            status.text="ARCORE SETUP NEEDS ATTENTION"
+            detail.text=(e.localizedMessage ?: e.javaClass.simpleName) + "\\nCheck that Google Play Services for AR is installed and updated."
         }
     }
 
-    private fun toggleCapture() {
-        capturing=!capturing
-        if(capturing) renderer.clearCapture()
-        renderer.setCapturing(capturing)
-        scanButton.text=if(capturing) "STOP ROOM SCAN" else "START ROOM SCAN"
-        if(!capturing) saveButton.isEnabled=points>0
-        detail.text=if(capturing) "Scanning… Move slowly around the room and keep surfaces in view." else "Capture paused. $points points collected across $planes currently tracked surfaces."
-    }
-
-    private fun saveScan() {
-        val data=JSONObject()
-            .put("format","light-wars-room-scan")
-            .put("version","2.0-test")
-            .put("createdAt",System.currentTimeMillis())
-            .put("depthAvailable",depthAvailable)
-            .put("trackedFrames",frames)
-            .put("trackedSurfaces",planes)
-            .put("pointCount",points)
-            .put("note","Point-cloud preview build. Full room mesh, coverage validation and door/window suggestions are not included yet.")
-            .put("points",renderer.exportPoints())
-        try {
-            val file=File(getExternalFilesDir(null),"light-wars-room-scan-v2.json")
-            file.writeText(data.toString())
-            detail.text="Saved scan data to:\n${file.absolutePath}"
-        } catch(e:Exception) { detail.text="Save failed: ${e.localizedMessage}" }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED) {
-            if(session==null) initializeAr() else try { session?.resume(); glView.onResume() } catch(_:Exception) {}
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        try { glView.onPause(); session?.pause() } catch(_:Exception) {}
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        session?.close(); session=null
-    }
-
-    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
-        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode==CAMERA_REQUEST && grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED) initializeAr()
-        else detail.text="Camera permission is required to scan a room."
-    }
-
-    companion object { private const val CAMERA_REQUEST=4102 }
-}
